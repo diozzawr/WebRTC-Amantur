@@ -1,0 +1,730 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="author" content="Амантур" />
+  <title>Видеособеседование 1 на 1 — WebRTC</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    }
+    .mirror {
+      transform: scaleX(-1);
+    }
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col">
+
+  <!-- Верхняя панель -->
+  <header class="px-4 sm:px-6 py-3 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
+    <div class="flex items-center gap-3">
+      <div class="w-9 h-9 rounded-xl bg-indigo-600 flex items-center justify-center text-white shadow-sm">
+        <i data-lucide="video" class="w-5 h-5"></i>
+      </div>
+      <div>
+        <h1 class="text-base font-bold text-white leading-tight">Видеособеседование 1 на 1</h1>
+        <p class="text-xs text-slate-400">WebRTC • Signaling WebSocket</p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2">
+      <!-- Статус WebSocket -->
+      <span id="ws-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
+        <span id="ws-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+        <span id="ws-text">Сигналинг: отключен</span>
+      </span>
+
+      <!-- Статус WebRTC -->
+      <span id="rtc-badge" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800 text-slate-300 border border-slate-700">
+        <span id="rtc-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+        <span id="rtc-text">Звонок: ожидание</span>
+      </span>
+
+      <!-- Таймер звонка -->
+      <span id="call-timer" class="hidden px-2.5 py-1 rounded-full text-xs font-mono font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+        00:00
+      </span>
+
+      <!-- Кнопка журнала -->
+      <button
+        id="toggle-log-btn"
+        type="button"
+        class="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition"
+      >
+        <i data-lucide="terminal" class="w-3.5 h-3.5"></i>
+        <span>Лог</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- Уведомление / Ошибка -->
+  <div id="banner" class="hidden mx-4 sm:mx-6 mt-3 px-4 py-2.5 rounded-xl text-sm border flex items-center justify-between gap-3">
+    <span id="banner-text"></span>
+    <button id="banner-close" type="button" class="text-xs opacity-70 hover:opacity-100">Закрыть</button>
+  </div>
+
+  <!-- Основная область -->
+  <main class="flex-1 flex flex-col lg:flex-row gap-4 p-4 sm:p-6 overflow-hidden">
+    <!-- Видео-сцена -->
+    <section class="flex-1 flex flex-col gap-4 min-h-0">
+      <div class="flex-1 grid grid-cols-1 md:grid-cols-2 gap-4 min-h-[320px]">
+        <!-- Удалённое видео (Собеседник) -->
+        <div class="relative rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden flex items-center justify-center min-h-[240px]">
+          <video
+            id="remote-video"
+            autoplay
+            playsinline
+            class="w-full h-full object-cover hidden"
+          ></video>
+
+          <div id="remote-placeholder" class="flex flex-col items-center justify-center text-center p-6">
+            <div class="w-16 h-16 rounded-2xl bg-slate-800 flex items-center justify-center mb-3 text-slate-400">
+              <i data-lucide="user-round" class="w-8 h-8"></i>
+            </div>
+            <p class="text-sm font-semibold text-slate-200">Собеседник</p>
+            <p id="remote-status-hint" class="text-xs text-slate-400 mt-1 max-w-xs">
+              Подключите камеру и нажмите «Позвонить» во втором окне или здесь
+            </p>
+          </div>
+
+          <div class="absolute bottom-3 left-3 px-2.5 py-1 rounded-lg bg-slate-950/70 backdrop-blur-sm text-xs font-medium text-slate-200 border border-slate-700/60">
+            Собеседник
+          </div>
+        </div>
+
+        <!-- Локальное видео (Вы) -->
+        <div class="relative rounded-2xl bg-slate-900 border border-slate-800 overflow-hidden flex items-center justify-center min-h-[240px]">
+          <video
+            id="local-video"
+            autoplay
+            muted
+            playsinline
+            class="w-full h-full object-cover mirror hidden"
+          ></video>
+
+          <div id="local-placeholder" class="flex flex-col items-center justify-center text-center p-6">
+            <div class="w-16 h-16 rounded-2xl bg-slate-800 flex items-center justify-center mb-3 text-slate-400">
+              <i data-lucide="video-off" class="w-8 h-8"></i>
+            </div>
+            <p class="text-sm font-semibold text-slate-200">Ваша камера выключена</p>
+            <p class="text-xs text-slate-400 mt-1">Нажмите «Подключиться», чтобы начать</p>
+          </div>
+
+          <div class="absolute bottom-3 left-3 px-2.5 py-1 rounded-lg bg-slate-950/70 backdrop-blur-sm text-xs font-medium text-slate-200 border border-slate-700/60 flex items-center gap-1.5">
+            <span>Вы</span>
+            <span id="local-mic-badge" class="hidden text-rose-400">• микрофон выкл</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Панель управления -->
+      <div class="bg-slate-900 border border-slate-800 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-center gap-2.5 shrink-0">
+        <button
+          id="connect-btn"
+          type="button"
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold transition shadow-sm"
+        >
+          <i data-lucide="plug-zap" class="w-4 h-4"></i>
+          <span>Подключиться</span>
+        </button>
+
+        <button
+          id="call-btn"
+          type="button"
+          disabled
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold transition shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <i data-lucide="phone-call" class="w-4 h-4"></i>
+          <span>Позвонить</span>
+        </button>
+
+        <button
+          id="mic-btn"
+          type="button"
+          disabled
+          class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium border border-slate-700 transition disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <i data-lucide="mic" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Микрофон</span>
+        </button>
+
+        <button
+          id="cam-btn"
+          type="button"
+          disabled
+          class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium border border-slate-700 transition disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <i data-lucide="camera" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Камера</span>
+        </button>
+
+        <button
+          id="screen-btn"
+          type="button"
+          disabled
+          class="inline-flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium border border-slate-700 transition disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <i data-lucide="monitor-up" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">Экран</span>
+        </button>
+
+        <button
+          id="hangup-btn"
+          type="button"
+          disabled
+          class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold transition shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          <i data-lucide="phone-off" class="w-4 h-4"></i>
+          <span>Завершить</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- Боковая панель лога сигналинга (скрыта по умолчанию на узких экранах) -->
+    <aside id="log-panel" class="hidden w-full lg:w-80 bg-slate-900 border border-slate-800 rounded-2xl flex flex-col overflow-hidden shrink-0 max-h-72 lg:max-h-none">
+      <div class="px-4 py-3 border-b border-slate-800 flex items-center justify-between">
+        <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Журнал WebRTC / WS</span>
+        <button id="clear-log-btn" type="button" class="text-xs text-slate-400 hover:text-slate-200">Очистить</button>
+      </div>
+      <div id="log-list" class="flex-1 overflow-y-auto p-3 space-y-1.5 text-xs font-mono text-slate-300"></div>
+    </aside>
+  </main>
+
+  <!-- Подвал -->
+  <footer class="px-4 sm:px-6 py-2.5 bg-slate-900/60 border-t border-slate-800/80 text-xs text-slate-400 flex flex-wrap items-center justify-between gap-2 shrink-0">
+    <span>Для теста откройте страницу в двух окнах браузера, нажмите «Подключиться» в обоих и «Позвонить» в одном из них.</span>
+    <span>Выполнил: <strong class="text-slate-200 font-medium">Амантур</strong></span>
+  </footer>
+
+  <script>
+    const SIGNALING_URL = 'wss://inai-col3.fishrungames.com/signaling/';
+    const ICE_SERVERS = {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' }
+      ]
+    };
+
+    const state = {
+      ws: null,
+      pc: null,
+      localStream: null,
+      screenStream: null,
+      pendingCandidates: [],
+      micEnabled: true,
+      camEnabled: true,
+      isScreenSharing: false,
+      callSeconds: 0,
+      timerInterval: null
+    };
+
+    // DOM
+    const wsBadge = document.getElementById('ws-badge');
+    const wsDot = document.getElementById('ws-dot');
+    const wsText = document.getElementById('ws-text');
+    const rtcBadge = document.getElementById('rtc-badge');
+    const rtcDot = document.getElementById('rtc-dot');
+    const rtcText = document.getElementById('rtc-text');
+    const callTimer = document.getElementById('call-timer');
+
+    const banner = document.getElementById('banner');
+    const bannerText = document.getElementById('banner-text');
+    const bannerClose = document.getElementById('banner-close');
+
+    const remoteVideo = document.getElementById('remote-video');
+    const remotePlaceholder = document.getElementById('remote-placeholder');
+    const remoteStatusHint = document.getElementById('remote-status-hint');
+    const localVideo = document.getElementById('local-video');
+    const localPlaceholder = document.getElementById('local-placeholder');
+    const localMicBadge = document.getElementById('local-mic-badge');
+
+    const connectBtn = document.getElementById('connect-btn');
+    const callBtn = document.getElementById('call-btn');
+    const micBtn = document.getElementById('mic-btn');
+    const camBtn = document.getElementById('cam-btn');
+    const screenBtn = document.getElementById('screen-btn');
+    const hangupBtn = document.getElementById('hangup-btn');
+
+    const toggleLogBtn = document.getElementById('toggle-log-btn');
+    const logPanel = document.getElementById('log-panel');
+    const logList = document.getElementById('log-list');
+    const clearLogBtn = document.getElementById('clear-log-btn');
+
+    function logEvent(msg, level = 'info') {
+      const row = document.createElement('div');
+      const time = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const color = level === 'error'
+        ? 'text-rose-400'
+        : level === 'success'
+          ? 'text-emerald-400'
+          : level === 'warn'
+            ? 'text-amber-400'
+            : 'text-slate-300';
+      row.className = `${color} break-words`;
+      row.textContent = `[${time}] ${msg}`;
+      logList.appendChild(row);
+      logList.scrollTop = logList.scrollHeight;
+    }
+
+    function showBanner(text, type = 'info') {
+      bannerText.textContent = text;
+      banner.className = 'mx-4 sm:mx-6 mt-3 px-4 py-2.5 rounded-xl text-sm border flex items-center justify-between gap-3';
+      if (type === 'error') {
+        banner.classList.add('bg-rose-950/70', 'border-rose-800', 'text-rose-200');
+      } else if (type === 'warn') {
+        banner.classList.add('bg-amber-950/70', 'border-amber-800', 'text-amber-200');
+      } else {
+        banner.classList.add('bg-indigo-950/70', 'border-indigo-800', 'text-indigo-200');
+      }
+    }
+
+    function hideBanner() {
+      banner.classList.add('hidden');
+    }
+
+    function setWsStatus(status) {
+      wsBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border';
+      wsDot.className = 'w-2 h-2 rounded-full';
+
+      if (status === 'connected') {
+        wsBadge.classList.add('bg-emerald-950/60', 'text-emerald-300', 'border-emerald-800');
+        wsDot.classList.add('bg-emerald-400');
+        wsText.textContent = 'Сигналинг: подключён';
+        callBtn.disabled = false;
+      } else if (status === 'connecting') {
+        wsBadge.classList.add('bg-amber-950/60', 'text-amber-300', 'border-amber-800');
+        wsDot.classList.add('bg-amber-400', 'animate-pulse');
+        wsText.textContent = 'Сигналинг: подключение...';
+        callBtn.disabled = true;
+      } else {
+        wsBadge.classList.add('bg-slate-800', 'text-slate-300', 'border-slate-700');
+        wsDot.classList.add('bg-slate-500');
+        wsText.textContent = 'Сигналинг: отключён';
+        callBtn.disabled = true;
+      }
+    }
+
+    function setRtcStatus(status) {
+      rtcBadge.className = 'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border';
+      rtcDot.className = 'w-2 h-2 rounded-full';
+
+      if (status === 'connected') {
+        rtcBadge.classList.add('bg-emerald-950/60', 'text-emerald-300', 'border-emerald-800');
+        rtcDot.classList.add('bg-emerald-400');
+        rtcText.textContent = 'Звонок: активен';
+        hangupBtn.disabled = false;
+        screenBtn.disabled = false;
+        startTimer();
+      } else if (status === 'connecting') {
+        rtcBadge.classList.add('bg-amber-950/60', 'text-amber-300', 'border-amber-800');
+        rtcDot.classList.add('bg-amber-400', 'animate-pulse');
+        rtcText.textContent = 'Звонок: соединение...';
+        hangupBtn.disabled = false;
+      } else {
+        rtcBadge.classList.add('bg-slate-800', 'text-slate-300', 'border-slate-700');
+        rtcDot.classList.add('bg-slate-500');
+        rtcText.textContent = 'Звонок: ожидание';
+        hangupBtn.disabled = true;
+        screenBtn.disabled = true;
+        stopTimer();
+      }
+    }
+
+    function startTimer() {
+      if (state.timerInterval) return;
+      state.callSeconds = 0;
+      callTimer.textContent = '00:00';
+      callTimer.classList.remove('hidden');
+      state.timerInterval = setInterval(() => {
+        state.callSeconds += 1;
+        const mins = String(Math.floor(state.callSeconds / 60)).padStart(2, '0');
+        const secs = String(state.callSeconds % 60).padStart(2, '0');
+        callTimer.textContent = `${mins}:${secs}`;
+      }, 1000);
+    }
+
+    function stopTimer() {
+      if (state.timerInterval) {
+        clearInterval(state.timerInterval);
+        state.timerInterval = null;
+      }
+      callTimer.classList.add('hidden');
+      state.callSeconds = 0;
+    }
+
+    function sendSignal(payload) {
+      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+        logEvent('Нельзя отправить сигнал: WebSocket не подключён', 'warn');
+        return;
+      }
+      state.ws.send(JSON.stringify(payload));
+    }
+
+    async function initMedia() {
+      if (state.localStream) return true;
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showBanner('Браузер не поддерживает доступ к камере/микрофону (нужен HTTPS или localhost).', 'error');
+        return false;
+      }
+
+      try {
+        state.localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
+      } catch (err) {
+        logEvent(`Камера+микрофон недоступны (${err.name}), пробуем только аудио...`, 'warn');
+        try {
+          state.localStream = await navigator.mediaDevices.getUserMedia({ video: false, audio: true });
+          showBanner('Камера не найдена — подключён только микрофон.', 'warn');
+        } catch (audioErr) {
+          logEvent(`Медиаустройства недоступны (${audioErr.name}), режим просмотра`, 'warn');
+          showBanner('Нет доступа к камере и микрофону. Вы можете принимать видео собеседника.', 'warn');
+          state.localStream = null;
+          return true;
+        }
+      }
+
+      if (state.localStream) {
+        localVideo.srcObject = state.localStream;
+        localVideo.classList.remove('hidden');
+        localPlaceholder.classList.add('hidden');
+        micBtn.disabled = !state.localStream.getAudioTracks().length;
+        camBtn.disabled = !state.localStream.getVideoTracks().length;
+      }
+      return true;
+    }
+
+    function createPeerConnection() {
+      if (state.pc) {
+        closePeerConnection(false);
+      }
+
+      const pc = new RTCPeerConnection(ICE_SERVERS);
+      state.pc = pc;
+      state.pendingCandidates = [];
+
+      if (state.localStream) {
+        state.localStream.getTracks().forEach((track) => {
+          pc.addTrack(track, state.localStream);
+        });
+      } else {
+        // Разрешаем приём аудио/видео, даже если локальная камера отсутствует
+        pc.addTransceiver('video', { direction: 'recvonly' });
+        pc.addTransceiver('audio', { direction: 'recvonly' });
+      }
+
+      pc.onicecandidate = (event) => {
+        if (event.candidate) {
+          sendSignal({
+            type: 'ice-candidate',
+            candidate: event.candidate
+          });
+          logEvent('Отправлен ICE-кандидат');
+        }
+      };
+
+      pc.ontrack = (event) => {
+        logEvent('Получен медиапоток собеседника', 'success');
+        if (event.streams && event.streams[0]) {
+          remoteVideo.srcObject = event.streams[0];
+        } else {
+          if (!remoteVideo.srcObject) remoteVideo.srcObject = new MediaStream();
+          remoteVideo.srcObject.addTrack(event.track);
+        }
+        remoteVideo.classList.remove('hidden');
+        remotePlaceholder.classList.add('hidden');
+      };
+
+      pc.onconnectionstatechange = () => {
+        logEvent(`Состояние WebRTC: ${pc.connectionState}`);
+        if (pc.connectionState === 'connected') {
+          setRtcStatus('connected');
+          hideBanner();
+        } else if (pc.connectionState === 'connecting') {
+          setRtcStatus('connecting');
+        } else if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected' || pc.connectionState === 'closed') {
+          setRtcStatus('idle');
+        }
+      };
+
+      return pc;
+    }
+
+    async function flushPendingCandidates() {
+      if (!state.pc || !state.pc.remoteDescription) return;
+      while (state.pendingCandidates.length > 0) {
+        const candidate = state.pendingCandidates.shift();
+        try {
+          await state.pc.addIceCandidate(candidate);
+        } catch (err) {
+          logEvent(`Ошибка addIceCandidate: ${err.message}`, 'error');
+        }
+      }
+    }
+
+    function closePeerConnection(notifyPeer = false) {
+      if (notifyPeer) {
+        sendSignal({ type: 'hangup' });
+      }
+      if (state.pc) {
+        state.pc.onicecandidate = null;
+        state.pc.ontrack = null;
+        state.pc.onconnectionstatechange = null;
+        state.pc.close();
+        state.pc = null;
+      }
+      state.pendingCandidates = [];
+      remoteVideo.srcObject = null;
+      remoteVideo.classList.add('hidden');
+      remotePlaceholder.classList.remove('hidden');
+      if (state.isScreenSharing) {
+        stopScreenShare();
+      }
+      setRtcStatus('idle');
+    }
+
+    function connectSignaling() {
+      if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+
+      setWsStatus('connecting');
+      logEvent(`Подключение к ${SIGNALING_URL}...`);
+
+      let socket;
+      try {
+        socket = new WebSocket(SIGNALING_URL);
+      } catch (err) {
+        setWsStatus('disconnected');
+        showBanner('Не удалось открыть WebSocket-соединение.', 'error');
+        return;
+      }
+
+      state.ws = socket;
+
+      socket.addEventListener('open', () => {
+        if (state.ws !== socket) return;
+        setWsStatus('connected');
+        logEvent('WebSocket подключён', 'success');
+        connectBtn.innerHTML = '<i data-lucide="check" class="w-4 h-4"></i><span>Подключено</span>';
+        connectBtn.disabled = true;
+        if (window.lucide) lucide.createIcons();
+      });
+
+      socket.addEventListener('message', async (event) => {
+        if (state.ws !== socket) return;
+        let data;
+        try {
+          data = JSON.parse(event.data);
+        } catch (_) {
+          return;
+        }
+
+        if (data.type === 'peer-left') {
+          logEvent('Сервер: собеседник отключился (peer-left)', 'warn');
+          remoteStatusHint.textContent = 'Собеседник покинул комнату. Ожидание нового подключения...';
+          showBanner('Собеседник отключился от видеособеседования.', 'warn');
+          closePeerConnection(false);
+          return;
+        }
+
+        if (data.type === 'hangup') {
+          logEvent('Собеседник завершил звонок', 'warn');
+          remoteStatusHint.textContent = 'Звонок завершён. Нажмите «Позвонить» для нового вызова.';
+          closePeerConnection(false);
+          return;
+        }
+
+        if (data.type === 'offer' && data.sdp) {
+          logEvent('Получен offer, формируем answer...');
+          setRtcStatus('connecting');
+          if (!state.localStream) {
+            await initMedia();
+          }
+          const pc = createPeerConnection();
+          try {
+            await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+            await flushPendingCandidates();
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+            sendSignal({ type: 'answer', sdp: pc.localDescription });
+            logEvent('Отправлен answer', 'success');
+          } catch (err) {
+            logEvent(`Ошибка обработки offer: ${err.message}`, 'error');
+          }
+          return;
+        }
+
+        if (data.type === 'answer' && data.sdp) {
+          logEvent('Получен answer от собеседника', 'success');
+          if (!state.pc) return;
+          try {
+            await state.pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+            await flushPendingCandidates();
+          } catch (err) {
+            logEvent(`Ошибка setRemoteDescription: ${err.message}`, 'error');
+          }
+          return;
+        }
+
+        if (data.type === 'ice-candidate' && data.candidate) {
+          const candidate = new RTCIceCandidate(data.candidate);
+          if (state.pc && state.pc.remoteDescription) {
+            try {
+              await state.pc.addIceCandidate(candidate);
+              logEvent('Добавлен ICE-кандидат');
+            } catch (err) {
+              logEvent(`Ошибка addIceCandidate: ${err.message}`, 'error');
+            }
+          } else {
+            state.pendingCandidates.push(candidate);
+            logEvent('ICE-кандидат поставлен в очередь');
+          }
+        }
+      });
+
+      socket.addEventListener('close', () => {
+        if (state.ws !== socket) return;
+        setWsStatus('disconnected');
+        logEvent('WebSocket соединение закрыто (возможно, подключился третий участник)', 'warn');
+        connectBtn.innerHTML = '<i data-lucide="refresh-cw" class="w-4 h-4"></i><span>Переподключиться</span>';
+        connectBtn.disabled = false;
+        if (window.lucide) lucide.createIcons();
+      });
+
+      socket.addEventListener('error', () => {
+        if (state.ws !== socket) return;
+        logEvent('Ошибка WebSocket сигналинга', 'error');
+      });
+    }
+
+    async function startCall() {
+      if (!state.ws || state.ws.readyState !== WebSocket.OPEN) {
+        showBanner('Сначала подключитесь к signaling-серверу.', 'warn');
+        return;
+      }
+      setRtcStatus('connecting');
+      const pc = createPeerConnection();
+      try {
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+        sendSignal({ type: 'offer', sdp: pc.localDescription });
+        logEvent('Отправлен offer собеседнику', 'success');
+      } catch (err) {
+        logEvent(`Ошибка создания offer: ${err.message}`, 'error');
+        closePeerConnection(false);
+      }
+    }
+
+    function toggleMic() {
+      if (!state.localStream) return;
+      const audioTracks = state.localStream.getAudioTracks();
+      if (!audioTracks.length) return;
+      state.micEnabled = !state.micEnabled;
+      audioTracks.forEach((t) => { t.enabled = state.micEnabled; });
+      localMicBadge.classList.toggle('hidden', state.micEnabled);
+      micBtn.classList.toggle('bg-rose-600', !state.micEnabled);
+      micBtn.classList.toggle('hover:bg-rose-700', !state.micEnabled);
+      micBtn.classList.toggle('bg-slate-800', state.micEnabled);
+      micBtn.innerHTML = `<i data-lucide="${state.micEnabled ? 'mic' : 'mic-off'}" class="w-4 h-4"></i><span class="hidden sm:inline">${state.micEnabled ? 'Микрофон' : 'Вкл. микрофон'}</span>`;
+      if (window.lucide) lucide.createIcons();
+    }
+
+    function toggleCam() {
+      if (!state.localStream) return;
+      const videoTracks = state.localStream.getVideoTracks();
+      if (!videoTracks.length) return;
+      state.camEnabled = !state.camEnabled;
+      videoTracks.forEach((t) => { t.enabled = state.camEnabled; });
+      camBtn.classList.toggle('bg-rose-600', !state.camEnabled);
+      camBtn.classList.toggle('hover:bg-rose-700', !state.camEnabled);
+      camBtn.classList.toggle('bg-slate-800', state.camEnabled);
+      camBtn.innerHTML = `<i data-lucide="${state.camEnabled ? 'camera' : 'camera-off'}" class="w-4 h-4"></i><span class="hidden sm:inline">${state.camEnabled ? 'Камера' : 'Вкл. камеру'}</span>`;
+      if (window.lucide) lucide.createIcons();
+    }
+
+    async function toggleScreenShare() {
+      if (!state.pc) return;
+      if (state.isScreenSharing) {
+        stopScreenShare();
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        showBanner('Демонстрация экрана не поддерживается в этом браузере.', 'warn');
+        return;
+      }
+      try {
+        const screenStream = await navigator.mediaDevices.getDisplayMedia({ video: true });
+        const screenTrack = screenStream.getVideoTracks()[0];
+        const sender = state.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+        if (sender) {
+          await sender.replaceTrack(screenTrack);
+        }
+        state.screenStream = screenStream;
+        state.isScreenSharing = true;
+        localVideo.srcObject = screenStream;
+        localVideo.classList.remove('mirror');
+        screenBtn.classList.add('bg-indigo-600', 'border-indigo-500');
+        screenTrack.onended = () => stopScreenShare();
+        logEvent('Включена демонстрация экрана', 'success');
+      } catch (_) {
+        logEvent('Демонстрация экрана отменена');
+      }
+    }
+
+    async function stopScreenShare() {
+      if (state.screenStream) {
+        state.screenStream.getTracks().forEach((t) => t.stop());
+        state.screenStream = null;
+      }
+      state.isScreenSharing = false;
+      screenBtn.classList.remove('bg-indigo-600', 'border-indigo-500');
+      if (state.localStream) {
+        localVideo.srcObject = state.localStream;
+        localVideo.classList.add('mirror');
+        const camTrack = state.localStream.getVideoTracks()[0];
+        if (state.pc && camTrack) {
+          const sender = state.pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+          if (sender) await sender.replaceTrack(camTrack);
+        }
+      }
+      logEvent('Демонстрация экрана остановлена');
+    }
+
+    // Listeners
+    connectBtn.addEventListener('click', async () => {
+      hideBanner();
+      await initMedia();
+      connectSignaling();
+    });
+
+    callBtn.addEventListener('click', startCall);
+    micBtn.addEventListener('click', toggleMic);
+    camBtn.addEventListener('click', toggleCam);
+    screenBtn.addEventListener('click', toggleScreenShare);
+    hangupBtn.addEventListener('click', () => {
+      closePeerConnection(true);
+      logEvent('Вы завершили звонок');
+    });
+
+    bannerClose.addEventListener('click', hideBanner);
+    toggleLogBtn.addEventListener('click', () => {
+      logPanel.classList.toggle('hidden');
+    });
+    clearLogBtn.addEventListener('click', () => {
+      logList.innerHTML = '';
+    });
+
+    window.addEventListener('beforeunload', () => {
+      if (state.pc) closePeerConnection(true);
+      if (state.ws) state.ws.close();
+    });
+
+    if (window.lucide) lucide.createIcons();
+  </script>
+</body>
+</html>
